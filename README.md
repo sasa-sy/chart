@@ -114,14 +114,18 @@ Fork한 저장소에는 매일 새벽 4시 17분에 원본의 최신 코드를 �
 1. **봇 만들기**: 텔레그램에서 `@BotFather`에게 `/newbot`을 보내고, 안내대로 이름을 정하면 **토큰**(`123456:ABC...` 모양)을 줍니다. 만든 봇과 대화를 열어 아무 메시지나 한 번 보냅니다.
 2. **내 채팅 ID 찾기**: 브라우저에서 `https://api.telegram.org/bot<토큰>/getUpdates`를 엽니다(`<토큰>` 자리에 1의 토큰). 나오는 글에서 `"chat":{"id":숫자` 의 숫자가 채팅 ID입니다.
 3. 환경 변수 `TELEGRAM_BOT_TOKEN`(토큰), `TELEGRAM_CHAT_ID`(숫자)를 넣습니다.
-4. **QStash 연결하기** (5분마다 알림을 확인해 주는 무료 예약 서비스):
+4. **QStash 연결하기** (몇 분마다 알림을 확인해 주는 무료 예약 서비스):
    1. [Vercel Marketplace의 Upstash QStash 페이지](https://vercel.com/marketplace/upstash/upstash-qstash)를 엽니다.
       - 또는 Vercel 프로젝트 → **Storage** 탭 → **Create Database**(또는 **Browse Marketplace**) → 목록에서 **Upstash** → **QStash**를 고릅니다.
    2. **Install**(또는 **Add Integration**)을 누르고 안내에 따라 동의합니다. 요금제는 **Free**를 고릅니다.
    3. 연결할 프로젝트를 물으면 내 **chart** 프로젝트를 고르고 연결(**Connect**)합니다.
    4. 연결이 끝나면 내 프로젝트 → Settings → Environment Variables에 `QSTASH_TOKEN`, `QSTASH_URL`, `QSTASH_CURRENT_SIGNING_KEY`, `QSTASH_NEXT_SIGNING_KEY`가 **자동으로** 생깁니다(이름 옆에 Upstash 아이콘이 붙습니다). 직접 넣을 필요 없습니다.
 5. Redeploy합니다.
-6. 앱 ☁ 창에서 **[텔레그램 시험 메시지]**로 메시지가 오는지 확인하고, **[5분 예약 만들기]**를 한 번 누릅니다.
+6. 앱 ☁ 창에서 **[텔레그램 시험 메시지]**로 메시지가 오는지 확인하고, 확인 간격을 고른 뒤 **[예약 만들기]**를 한 번 누릅니다.
+   - **2분마다(권장)**: 하루 720건이라 QStash 무료 한도(하루 1,000건) 안입니다.
+   - **1분마다**: 하루 1,440건이라 무료 한도를 넘습니다. Upstash에서 사용량 요금제(10만 건당 1달러, 한 달 약 0.43달러)로 바꿔야 하며, 무료 그대로 두면 하루 중간에 확인이 멈춥니다.
+   - 간격을 바꾸려면 다시 고르고 [예약 만들기]를 누르면 기존 예약이 바뀝니다. Twelve Data 종목은 무료 키 한도 때문에 간격과 관계없이 5분마다 확인합니다.
+   - 창을 닫아도 오는 곳: 바이낸스·바이비트·비트스탬프·코인베이스·OKX·크라켄, 한투(국장 장중), Twelve Data. 지표 알림은 창이 열려 있을 때만 울립니다.
    - 이 기능은 6단계(클라우드 동기화)가 켜져 있어야 합니다. 서버가 동기화된 알림 목록을 보고 확인하기 때문입니다.
 
 ### 환경 변수 한눈에 보기
@@ -132,7 +136,7 @@ Fork한 저장소에는 매일 새벽 4시 17분에 원본의 최신 코드를 �
 | `KV_…`, `REDIS_URL` | Upstash Redis 연결 시 자동 | 클라우드 동기화 |
 | `KIS_APP_KEY`, `KIS_APP_SECRET` | 직접 | 한국투자증권 |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | 직접 | 텔레그램 알림 |
-| `QSTASH_…` | Upstash QStash 연결 시 자동 | 텔레그램 알림(5분 확인) |
+| `QSTASH_…` | Upstash QStash 연결 시 자동 | 텔레그램 알림(고른 간격으로 확인) |
 | Twelve Data·Alpaca·Polygon 키 | 앱 데이터 소스 창 (동기화 켜면 자동 저장) | 원자재·외환·미국 주식 |
 
 <picture>

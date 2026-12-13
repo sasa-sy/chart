@@ -6,7 +6,7 @@ import { createAgentPanel } from '../agent/panel';
 import type { ChartStyle } from '../chart/chartStyle';
 import type { CompareReport } from '../compare/controller';
 import type { CompareSymbol } from '../compare/series';
-import { AlertEngine, type Alert, type AlertKind, type TickContext } from '../alerts/engine';
+import { AlertEngine, alertBar, alertBarTf, type Alert, type AlertKind, type TickContext } from '../alerts/engine';
 import { ensureNotificationPermission, playAlertSound, showSystemNotification, unlockAudioOnGesture } from '../alerts/notify';
 import { BELL_ICON, createAlertsPanel } from '../alerts/panel';
 import { installAlertLines } from '../alerts/lines';
@@ -216,7 +216,7 @@ export function createFeatures(deps: FeatureDeps): Features {
         void fetch('/api/alerts?fn=fired', {
           method: 'POST',
           headers: { 'content-type': 'application/json', 'x-scandle-passcode': syncPasscode() ?? '' },
-          body: JSON.stringify({ id: a.id, text: msg, every: a.frequency === 'every' }),
+          body: JSON.stringify({ id: a.id, text: msg, every: a.frequency === 'every', ...(a.frequency === 'every' ? { bar: alertBar(a, Date.now()), barTf: alertBarTf(a) } : {}) }),
         })
           .then(async (r) => {
             const j = (await r.json().catch(() => null)) as { sent?: boolean; error?: string } | null;
@@ -470,6 +470,7 @@ export function createFeatures(deps: FeatureDeps): Features {
         engine,
         chart: () => chart,
         symbol: () => main.info(),
+        timeframe: () => main.info().timeframe,
         indicators: () => main.indicators(),
         create: (params) =>
           dispatch(handlers, 'set_alert', params).then((r) => {

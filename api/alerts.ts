@@ -40,6 +40,8 @@ interface Alert {
   kind: 'price' | 'drawing' | 'indicator';
   condition: 'crosses' | 'crosses_up' | 'crosses_down' | 'touches';
   frequency: 'once' | 'every';
+  /** Bar size an "every" alert counts in (4h, 1D…); missing on older alerts: 15m. */
+  barTf?: string;
   level?: number;
   drawing?: { name: string; points: GeometryPoint[] };
   message?: string;
@@ -70,6 +72,47 @@ const COND: Record<Alert['condition'], string> = {
 };
 const HORIZONTAL = new Set(['horizontalStraightLine', 'horizontalRayLine', 'horizontalSegment', 'priceLine']);
 const REPEAT_GAP = 15 * 60_000;
+
+/**
+ * Start of the bar of size `tf` (15m, 4h, 1D, 1W, 1M, custom 2D…) holding `time`, the same way
+ * the app counts (UTC; weeks from Monday, months by the calendar). Unknown sizes: 15m.
+ */
+function barStart(tf: string | undefined, time: number): number {
+  const m = /^(\d+)(m|h|D|W|M)$/.exec(tf ?? '') ?? ['15m', '15', 'm'];
+  const n = Math.max(1, Number(m[1]));
+  if (m[2] === 'M') {
+    const d = new Date(time);
+    const months = d.getUTCFullYear() * 12 + d.getUTCMonth();
+    const start = Math.floor(months / n) * n;
+    return Date.UTC(Math.floor(start / 12), start % 12, 1);
+  }
+  if (m[2] === 'W') {
+    const monday0 = 4 * 86_400_000;
+    const span = n * 7 * 86_400_000;
+    return Math.floor((time - monday0) / span) * span + monday0;
+  }
+  const ms = n * ({ m: 60_000, h: 3_600_000, D: 86_400_000 } as Record<string, number>)[m[2]];
+  return Math.floor(time / ms) * ms;
+}
+
+/** True when an "every" alert already fired in the bar it is in now. */
+function firedThisBar(a: Pick<Alert, 'barTf'>, firedAt: number | undefined, now: number): boolean {
+  return firedAt !== undefined && barStart(a.barTf, firedAt) === barStart(a.barTf, now);
+}
+
+/** Exchanges and data providers checked from here, by the app's source id. */
+const SOURCE_NAMES: Record<string, string> = {
+  bybit: 'Bybit',
+  binance: 'Binance',
+  bitstamp: 'Bitstamp',
+  coinbase: 'Coinbase',
+  okx: 'OKX',
+  kraken: 'Kraken',
+  kis: '한국투자증권',
+  twelvedata: 'Twelve Data',
+};
+/** Twelve Data's free key allows 800 requests a day: its symbols are asked about every 5 minutes at most. */
+const TWELVE_GAP = 4.5 * 60_000;
 
 function redisConfig(): { url: string; token: string } | null {
   const url = process.env.KV_REST_API_URL ?? process.env.UPSTASH_REDIS_REST_URL;
@@ -176,6 +219,26 @@ async function recentBars(source: string, symbol: string, since: number, ctx: Ct
     if (!res.ok) throw new Error(`Bybit ${res.status}`);
     const json = (await res.json()) as { result?: { list?: string[][] } };
     rows = (json.result?.list ?? []).map((k): [number, number, number, number] => [Number(k[0]), Number(k[2]), Number(k[3]), Number(k[4])]).reverse();
+  } else if (source === 'coinbase') {
+    // [time (s), low, high, open, close, volume], newest first.
+    const res = await fetch(`https://api.exchange.coinbase.com/products/${encodeURIComponent(symbol)}/candles?granularity=60`, { headers: { 'user-agent': 's.candle' } });
+    if (!res.ok) throw new Error(`Coinbase ${res.status}`);
+    const json = (await res.json()) as number[][];
+    rows = (Array.isArray(json) ? json : []).slice(0, minutes).map((k): [number, number, number, number] => [Number(k[0]) * 1000, Number(k[2]), Number(k[1]), Number(k[4])]).reverse();
+  } else if (source === 'okx') {
+    // [ts, open, high, low, close, …], newest first.
+    const res = await fetch(`https://www.okx.com/api/v5/market/candles?instId=${encodeURIComponent(symbol.toUpperCase())}&bar=1m&limit=${Math.min(minutes, 300)}`);
+    if (!res.ok) throw new Error(`OKX ${res.status}`);
+    const json = (await res.json()) as { data?: string[][] };
+    rows = (json.data ?? []).map((k): [number, number, number, number] => [Number(k[0]), Number(k[2]), Number(k[3]), Number(k[4])]).reverse();
+  } else if (source === 'kraken') {
+    // [time (s), open, high, low, close, vwap, volume, count], oldest first.
+    const res = await fetch(`https://api.kraken.com/0/public/OHLC?pair=${encodeURIComponent(symbol)}&interval=1&since=${Math.floor((Date.now() - minutes * 60_000) / 1000)}`);
+    if (!res.ok) throw new Error(`Kraken ${res.status}`);
+    const json = (await res.json()) as { error?: string[]; result?: Record<string, unknown> };
+    if (json.error?.length) throw new Error(`Kraken ${json.error.join(', ')}`);
+    const list = Object.entries(json.result ?? {}).find(([k, v]) => k !== 'last' && Array.isArray(v))?.[1] as unknown[][] | undefined;
+    rows = (list ?? []).map((k): [number, number, number, number] => [Number(k[0]) * 1000, Number(k[2]), Number(k[3]), Number(k[4])]);
   } else if (source === 'kis') {
     // Korean stocks have minute bars through the KIS relay; indexes and US tickers only daily ones,
     // whose last close is the current price.
@@ -258,7 +321,9 @@ async function check(ctx: Omit<Ctx, 'twelveKey'>): Promise<{ checked: number; fi
   // Stocks are asked about only while their market is open (prices do not move otherwise, and
   // Twelve Data's free plan allows 800 requests a day); currencies and metals (with a "/") always.
   const due = (a: Alert) =>
-    a.source === 'binance' || a.source === 'bybit' || a.source === 'bitstamp' || (a.source === 'kis' && krMarketOpen(now)) || (a.source === 'twelvedata' && (a.symbol.includes('/') || usMarketOpen(now)));
+    ['binance', 'bybit', 'bitstamp', 'coinbase', 'okx', 'kraken'].includes(a.source) ||
+    (a.source === 'kis' && krMarketOpen(now)) ||
+    (a.source === 'twelvedata' && (a.symbol.includes('/') || usMarketOpen(now)));
   const watch = alerts.filter((a) => a.active && (a.kind === 'price' || a.kind === 'drawing') && !a.also?.some((f) => f.indicator) && due(a));
   const bySymbol = new Map<string, Alert[]>();
   for (const a of watch) bySymbol.set(`${a.source}:${a.symbol}`, [...(bySymbol.get(`${a.source}:${a.symbol}`) ?? []), a]);
@@ -267,6 +332,8 @@ async function check(ctx: Omit<Ctx, 'twelveKey'>): Promise<{ checked: number; fi
   let fired = 0;
   for (const [key, list] of bySymbol) {
     const [source, symbol] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)];
+    // Checked every 1–2 minutes, Twelve Data's daily limit would run out: its symbols wait 5 minutes.
+    if (source === 'twelvedata' && list.every((a) => { const t = seen.get(a.id)?.t; return t !== undefined && now - t < TWELVE_GAP; })) continue;
     const since = Math.min(...list.map((a) => seen.get(a.id)?.t ?? now - 120_000));
     let bars: Bars | null;
     try {
@@ -285,11 +352,11 @@ async function check(ctx: Omit<Ctx, 'twelveKey'>): Promise<{ checked: number; fi
         const down = s.p > level && bars.low <= level;
         const hit =
           a.condition === 'crosses_up' ? up : a.condition === 'crosses_down' ? down : a.condition === 'touches' ? up || down || (bars.low <= level && level <= bars.high) : up || down;
-        const tooSoon = a.frequency === 'every' && s.firedAt !== undefined && now - s.firedAt < REPEAT_GAP;
+        const tooSoon = a.frequency === 'every' && firedThisBar(a, s.firedAt, now);
         const alsoHolds = (a.also ?? []).every((f) => (f.op === 'above' ? bars!.last > f.level : bars!.last < f.level));
         if (hit && !tooSoon && alsoHolds) {
           const what = a.kind === 'drawing' ? '선' : '가격';
-          const where = ({ bybit: 'Bybit', binance: 'Binance', bitstamp: 'Bitstamp', kis: '한국투자증권', twelvedata: 'Twelve Data' } as Record<string, string>)[source] ?? source;
+          const where = SOURCE_NAMES[source] ?? source;
           const name = symbolName(namesRaw, `${source}:${symbol}`);
           const alsoText = (a.also ?? []).map((f) => ` 그리고 가격 ${f.op === 'above' ? '>' : '<'} ${fmt(f.level)}`).join('');
           await telegram(`🔔 s.candle 알림\n${name ? `${name} ` : ''}${symbol} (${where}) ${what} ${fmt(level)} ${COND[a.condition]}${alsoText}\n현재가 ${fmt(bars.last)}${a.message ? `\n메모: ${a.message}` : ''}`);
@@ -306,7 +373,7 @@ async function check(ctx: Omit<Ctx, 'twelveKey'>): Promise<{ checked: number; fi
 }
 
 /** Creates the 5-minute QStash schedule for this site, replacing an older one for the same address. */
-async function schedule(host: string, passcode: string): Promise<{ scheduleId: string; destination: string }> {
+async function schedule(host: string, passcode: string, minutes: number): Promise<{ scheduleId: string; destination: string; minutes: number }> {
   // The Vercel integration may put a custom prefix in front (STORAGE_QSTASH_TOKEN and so on).
   const env = (suffix: string) => process.env[suffix] ?? Object.entries(process.env).find(([k, v]) => k.endsWith(`_${suffix}`) && v)?.[1];
   const token = env('QSTASH_TOKEN');
@@ -321,11 +388,11 @@ async function schedule(host: string, passcode: string): Promise<{ scheduleId: s
   }
   const res = await fetch(`${base}/v2/schedules/${destination}`, {
     method: 'POST',
-    headers: { ...auth, 'Upstash-Cron': '*/5 * * * *', 'Upstash-Method': 'GET', 'Upstash-Forward-X-Scandle-Passcode': passcode },
+    headers: { ...auth, 'Upstash-Cron': minutes === 1 ? '* * * * *' : `*/${minutes} * * * *`, 'Upstash-Method': 'GET', 'Upstash-Forward-X-Scandle-Passcode': passcode },
   });
   const json = (await res.json().catch(() => null)) as { scheduleId?: string; error?: string } | null;
   if (!res.ok || !json?.scheduleId) throw new Error(`QStash 예약 오류: ${json?.error ?? res.status}`);
-  return { scheduleId: json.scheduleId, destination };
+  return { scheduleId: json.scheduleId, destination, minutes };
 }
 
 export default async function handler(req: any, res: any): Promise<void> {
@@ -345,12 +412,14 @@ export default async function handler(req: any, res: any): Promise<void> {
   try {
     if (fn === 'schedule') {
       const host = String(req.headers['x-forwarded-host'] ?? req.headers.host ?? '');
-      res.status(200).json(await schedule(host, pass));
+      // How often to check: 5 (default), 2 or 1 minutes. 1 needs QStash's paid plan (over 1,000 a day).
+      const every = Number(req.query?.every ?? url.searchParams.get('every') ?? 5);
+      res.status(200).json(await schedule(host, pass, [1, 2, 5].includes(every) ? every : 5));
       return;
     }
     if (fn === 'fired') {
       // The app fired an alert: send it now unless the server already did (once) or did lately (every).
-      const body = (typeof req.body === 'string' ? JSON.parse(req.body) : req.body ?? {}) as { id?: unknown; text?: unknown; every?: unknown };
+      const body = (typeof req.body === 'string' ? JSON.parse(req.body) : req.body ?? {}) as { id?: unknown; text?: unknown; every?: unknown; barTf?: unknown };
       const id = typeof body.id === 'string' ? body.id : '';
       const text = typeof body.text === 'string' ? body.text.slice(0, 1000) : '';
       if (!id || !text) {
@@ -360,7 +429,10 @@ export default async function handler(req: any, res: any): Promise<void> {
       const [raw] = await redis([['HGET', SERVER_STATE, id]]);
       const seen = (typeof raw === 'string' ? JSON.parse(raw) : {}) as Seen;
       const now = Date.now();
-      if (seen.done || (seen.firedAt !== undefined && now - seen.firedAt < REPEAT_GAP)) {
+      // An "every" alert sends once per bar of its own size (apps from before bar sizes: 15 minutes).
+      const barTf = typeof body.barTf === 'string' ? body.barTf : undefined;
+      const recent = barTf ? firedThisBar({ barTf }, seen.firedAt, now) : seen.firedAt !== undefined && now - seen.firedAt < REPEAT_GAP;
+      if (seen.done || recent) {
         res.status(200).json({ ok: true, sent: false });
         return;
       }

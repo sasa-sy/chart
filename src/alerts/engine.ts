@@ -1,5 +1,6 @@
 import { APP } from '../config';
 import type { KeyValueStorage } from '../store/layout';
+import { bucketStart, isTimeframeId, type TimeframeId } from '../data/timeframes';
 
 export type AlertKind = 'price' | 'drawing' | 'indicator';
 export type AlertCondition = 'crosses' | 'crosses_up' | 'crosses_down' | 'touches';
@@ -61,10 +62,31 @@ export interface Alert {
   triggerCount: number;
   /** Bar time of the last trigger; "every" alerts fire at most once per bar. */
   lastBar?: number;
+  /**
+   * The bar size "every" alerts count in (once per 4시간봉, and so on), fixed when the alert is made
+   * so changing the chart's timeframe later does not change it. Missing (older alerts): 15분.
+   */
+  barTf?: string;
 }
 
 export type NewAlert = Pick<Alert, 'source' | 'symbol' | 'kind' | 'condition' | 'frequency'> &
-  Partial<Pick<Alert, 'level' | 'drawing' | 'indicator' | 'message' | 'also'>>;
+  Partial<Pick<Alert, 'level' | 'drawing' | 'indicator' | 'message' | 'also' | 'barTf'>>;
+
+/** Bar size of an "every" alert; older alerts without one count in 15분 bars. */
+export const DEFAULT_BAR_TF = '15m';
+export function alertBarTf(alert: Pick<Alert, 'barTf'>): string {
+  return alert.barTf && isTimeframeId(alert.barTf) ? alert.barTf : DEFAULT_BAR_TF;
+}
+
+/** "4시간봉", "15분봉", "일봉"… for the alert list. */
+export function barTfLabel(id: string): string {
+  const special: Record<string, string> = { '1D': '일봉', '1W': '주봉', '1M': '월봉' };
+  if (special[id]) return special[id];
+  const m = /^(\d+)(m|h|D|W|M)$/.exec(id);
+  if (!m) return id;
+  const unit = { m: '분봉', h: '시간봉', D: '일봉', W: '주봉', M: '개월봉' }[m[2] as 'm' | 'h' | 'D' | 'W' | 'M'];
+  return `${m[1]}${unit}`;
+}
 
 /** One live update for a symbol: the forming bar's open time, close and range so far. */
 export interface Tick {
@@ -245,6 +267,7 @@ export function sanitizeAlert(raw: unknown): Alert | null {
   if (isFiniteNumber(r.triggeredAt)) alert.triggeredAt = r.triggeredAt;
   if (isFiniteNumber(r.lastBar)) alert.lastBar = r.lastBar;
   if (typeof r.message === 'string' && r.message) alert.message = r.message.slice(0, 200);
+  if (typeof r.barTf === 'string' && /^\d+(m|h|D|W|M)$/.test(r.barTf)) alert.barTf = r.barTf;
   if (r.drawing && typeof r.drawing === 'object') {
     const d = r.drawing as Record<string, unknown>;
     const points = sanitizePoints(d.points);
@@ -305,6 +328,11 @@ export function filtersHold(also: readonly AlertFilter[] | undefined, price: num
 interface Observation {
   value: number;
   level: number;
+}
+
+/** Start of the alert's current bar (its own bar size) at `now`. */
+export function alertBar(alert: Pick<Alert, 'barTf'>, now: number): number {
+  return bucketStart(alertBarTf(alert) as TimeframeId, now);
 }
 
 let counter = 0;
@@ -374,6 +402,23 @@ export class AlertEngine {
     return { ...alert };
   }
 
+  /**
+   * Replaces an alert with an edited one: it gets a new id (so the server starts it fresh), keeps
+   * its place in the list (creation time) and is switched on again.
+   */
+  replace(id: string, input: NewAlert, seed?: { value: number; level: number }): Alert {
+    const old = this.alerts.find((a) => a.id === id);
+    if (!old) throw new Error('수정할 알림이 없습니다');
+    const alert = sanitizeAlert({ ...input, id: newId(this.now()), active: true, createdAt: old.createdAt, triggerCount: 0 });
+    if (!alert) throw new Error('잘못된 알림');
+    this.alerts = this.alerts.map((a) => (a.id === id ? alert : a));
+    this.last.delete(id);
+    this.firstBar.delete(id);
+    if (seed && Number.isFinite(seed.value) && Number.isFinite(seed.level)) this.last.set(alert.id, seed);
+    this.save();
+    return { ...alert };
+  }
+
   remove(id: string): boolean {
     const before = this.alerts.length;
     this.alerts = this.alerts.filter((a) => a.id !== id);
@@ -427,10 +472,12 @@ export class AlertEngine {
       }
       if (!hit) continue;
       if (!filtersHold(alert.also, tick.price, ctx)) continue;
-      if (alert.frequency === 'every' && alert.lastBar === tick.time) continue;
+      // "Every" counts in the alert's own bar size, whatever the chart shows now.
+      const bar = alert.frequency === 'every' ? alertBar(alert, this.now()) : tick.time;
+      if (alert.frequency === 'every' && alert.lastBar === bar) continue;
       alert.triggerCount += 1;
       alert.triggeredAt = this.now();
-      alert.lastBar = tick.time;
+      alert.lastBar = bar;
       if (alert.frequency === 'once') alert.active = false;
       changed = true;
       fired.push({ alert: { ...alert }, value: obs.value, level: obs.level, text: alert.message || describeAlert(alert) });

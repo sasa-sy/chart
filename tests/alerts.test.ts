@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AlertEngine, crossed, describeAlert, lineValueAt, sanitizeAlert, touches, type NewAlert, type Tick } from '../src/alerts/engine';
+import { AlertEngine, alertBarTf, barTfLabel, crossed, describeAlert, lineValueAt, sanitizeAlert, touches, type NewAlert, type Tick } from '../src/alerts/engine';
 import { MemoryStorage } from '../src/store/layout';
 
 const H = 3_600_000;
@@ -92,13 +92,43 @@ describe('AlertEngine', () => {
     expect(engine.onTick('coinbase', 'BTCUSDT', tick(101))).toEqual([]);
   });
 
-  it('fires every-time alerts at most once per bar', () => {
-    const engine = new AlertEngine(new MemoryStorage());
-    engine.add(priceAlert(100, { frequency: 'every' }), { value: 99, level: 100 });
+  it('fires every-time alerts at most once per bar of their own size', () => {
+    let now = 0;
+    const engine = new AlertEngine(new MemoryStorage(), () => now);
+    engine.add(priceAlert(100, { frequency: 'every', barTf: '1h' }), { value: 99, level: 100 });
     expect(engine.onTick('binance', 'BTCUSDT', tick(101, 0))).toHaveLength(1);
     expect(engine.onTick('binance', 'BTCUSDT', tick(99, 0))).toHaveLength(0);
-    expect(engine.onTick('binance', 'BTCUSDT', tick(101, 0))).toHaveLength(0);
+    now = 30 * 60_000;
+    // A new bar on a 1-minute chart does not reset it: still the same 1h bar.
+    expect(engine.onTick('binance', 'BTCUSDT', tick(101, now))).toHaveLength(0);
+    now = H;
     expect(engine.onTick('binance', 'BTCUSDT', tick(99, H))).toHaveLength(1);
+  });
+
+  it('counts older every-time alerts without a bar size in 15-minute bars', () => {
+    let now = 0;
+    const engine = new AlertEngine(new MemoryStorage(), () => now);
+    const a = engine.add(priceAlert(100, { frequency: 'every' }), { value: 99, level: 100 });
+    expect(alertBarTf(a)).toBe('15m');
+    expect(barTfLabel('4h')).toBe('4시간봉');
+    expect(barTfLabel('1D')).toBe('일봉');
+    expect(engine.onTick('binance', 'BTCUSDT', tick(101, 0))).toHaveLength(1);
+    now = 10 * 60_000;
+    expect(engine.onTick('binance', 'BTCUSDT', tick(99, 0))).toHaveLength(0);
+    now = 15 * 60_000;
+    expect(engine.onTick('binance', 'BTCUSDT', tick(101, 0))).toHaveLength(1);
+  });
+
+  it('replaces an alert in place with a new id, switched on again', () => {
+    const engine = new AlertEngine(new MemoryStorage());
+    const a = engine.add(priceAlert(100));
+    engine.setActive(a.id, false);
+    const b = engine.replace(a.id, priceAlert(120, { frequency: 'every', barTf: '4h' }));
+    const list = engine.list();
+    expect(list).toHaveLength(1);
+    expect(b.id).not.toBe(a.id);
+    expect(list[0]).toMatchObject({ level: 120, active: true, barTf: '4h', createdAt: a.createdAt });
+    expect(() => engine.replace('nope', priceAlert(1))).toThrow();
   });
 
   it('respects crosses_up and crosses_down', () => {

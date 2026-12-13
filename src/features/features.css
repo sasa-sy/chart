@@ -339,28 +339,61 @@
 
 .al-item {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px 8px;
   padding: 8px 10px;
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--bg);
 }
 
+/* The text takes the row; the buttons move under it when the dialog is narrow (phones). */
 .al-main {
-  flex: 1;
+  flex: 1 1 220px;
   min-width: 0;
+  cursor: pointer;
 }
 
-.al-desc {
+.al-sym {
+  font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.al-triggered .al-desc,
-.al-paused .al-desc {
+.al-cond {
+  overflow-wrap: anywhere;
+}
+
+.al-meta {
+  overflow-wrap: anywhere;
+}
+
+.al-actions {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.al-triggered .al-sym,
+.al-triggered .al-cond,
+.al-paused .al-sym,
+.al-paused .al-cond {
   color: var(--muted);
+}
+
+.al-editing {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.al-edit-note {
+  color: var(--accent);
+}
+
+.al-edit-note[hidden] {
+  display: none;
 }
 
 .al-active {

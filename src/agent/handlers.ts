@@ -1,6 +1,6 @@
 import type { Chart, KLineData } from 'klinecharts';
 import type { BridgeMethod } from '../../packages/mcp/src/protocol';
-import { describeAlert, LINE_OVERLAYS, lineValueAt, type Alert, type AlertCondition, type AlertFilter, type AlertEngine, type LineGeometry, type NewAlert } from '../alerts/engine';
+import { alertBarTf, describeAlert, LINE_OVERLAYS, lineValueAt, type Alert, type AlertCondition, type AlertFilter, type AlertEngine, type LineGeometry, type NewAlert } from '../alerts/engine';
 import { parseChartStyleChange, type ChartStyle } from '../chart/chartStyle';
 import type { CompareReport } from '../compare/controller';
 import type { CompareSymbol } from '../compare/series';
@@ -258,6 +258,7 @@ function reportAlert(alert: Alert) {
     symbol: alert.symbol,
     condition: alert.condition,
     frequency: alert.frequency === 'every' ? 'every_time' : 'once',
+    bar_tf: alert.frequency === 'every' ? alertBarTf(alert) : undefined,
     level: alert.level,
     drawing_id: alert.drawing?.id,
     indicator: alert.indicator ? { name: alert.indicator.name, line: alert.indicator.line, params: alert.indicator.params } : undefined,
@@ -681,13 +682,31 @@ export function createHandlers(env: HostEnv): Record<BridgeMethod, Handler> {
           } else also.push({ op, level: lvl });
         }
       }
-      const base = { source: info.source, symbol: info.symbol, condition, frequency, ...(message ? { message } : {}), ...(also.length ? { also } : {}) } as const;
+      // "Every" alerts count once per bar of bar_tf (default: the chart's timeframe now), fixed from here on.
+      const barTfParam = str(params, 'bar_tf');
+      if (barTfParam && !isTimeframeId(barTfParam)) throw new Error(`Unknown bar_tf ${barTfParam}`);
+      const barTf = frequency === 'every' ? (barTfParam ?? info.timeframe) : undefined;
+      // replace_id: edit that alert. It stays on its own symbol; lines and indicators need its chart open.
+      const replaceId = str(params, 'replace_id');
+      const old = replaceId ? env.alerts.get(replaceId) : undefined;
+      if (replaceId && !old) throw new Error(`No alert with id ${replaceId}`);
+      const sameChart = !old || (old.source === info.source && old.symbol === info.symbol);
+      if (!sameChart && type !== 'price') throw new Error(`선·지표 알림은 그 종목(${old!.symbol}) 차트를 열고 수정해 주세요.`);
+      const base = {
+        source: old?.source ?? info.source,
+        symbol: old?.symbol ?? info.symbol,
+        condition,
+        frequency,
+        ...(barTf ? { barTf } : {}),
+        ...(message ? { message } : {}),
+        ...(also.length ? { also } : {}),
+      } as const;
       let input: NewAlert;
       let seed: { value: number; level: number } | undefined;
       if (type === 'price') {
         const level = required(num(params, 'level'), 'level');
         input = { ...base, kind: 'price', level };
-        if (last) seed = { value: last.close, level };
+        if (last && sameChart) seed = { value: last.close, level };
       } else if (type === 'drawing') {
         const id = required(str(params, 'drawing_id'), 'drawing_id');
         const overlay = chart.getOverlays({ id })[0];
@@ -717,7 +736,7 @@ export function createHandlers(env: HostEnv): Record<BridgeMethod, Handler> {
       } else {
         throw new Error('type must be price, drawing or indicator');
       }
-      const alert = env.alerts.add(input, seed);
+      const alert = old ? env.alerts.replace(old.id, input, seed) : env.alerts.add(input, seed);
       env.requestNotifications();
       return reportAlert(alert);
     },

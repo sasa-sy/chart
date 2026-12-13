@@ -392,12 +392,24 @@ function telegramSection(state: HTMLElement): HTMLElement {
       state.textContent = `오류: ${e instanceof Error ? e.message : String(e)}`;
     }
   };
+  // How often the server checks: 2 minutes fits QStash's free 1,000 messages a day (720);
+  // every minute (1,440 a day) needs its pay-as-you-go plan.
+  const every = h(
+    'select',
+    { class: 'text-input', 'aria-label': '확인 간격', title: '서버가 알림을 확인하는 간격' },
+    h('option', { value: '5' }, '5분마다'),
+    h('option', { value: '2' }, '2분마다 (무료 한도 안)'),
+    h('option', { value: '1' }, '1분마다 (QStash 유료 필요)'),
+  ) as HTMLSelectElement;
+  every.value = '2';
   const makeSchedule = async () => {
     state.textContent = 'QStash 예약을 만드는 중…';
     try {
-      const res = await fetch('/api/alerts?fn=schedule', { headers: { 'x-scandle-passcode': syncPasscode() ?? '' } });
+      const res = await fetch(`/api/alerts?fn=schedule&every=${every.value}`, { headers: { 'x-scandle-passcode': syncPasscode() ?? '' } });
       const json = await res.json().catch(() => null);
-      state.textContent = res.ok ? '예약을 만들었습니다. 이제 5분마다 알림을 확인합니다.' : `오류: ${json?.error ?? res.status}`;
+      state.textContent = res.ok
+        ? `예약을 만들었습니다. 이제 ${json?.minutes ?? every.value}분마다 알림을 확인합니다.${every.value === '1' ? ' QStash 무료 요금제(하루 1,000건)로는 하루 중간에 멈추니, Upstash에서 사용량 요금제로 바꿔 주세요.' : ''}`
+        : `오류: ${json?.error ?? res.status}`;
     } catch (e) {
       state.textContent = `오류: ${e instanceof Error ? e.message : String(e)}`;
     }
@@ -405,12 +417,13 @@ function telegramSection(state: HTMLElement): HTMLElement {
   return h(
     'div',
     { class: 'sync-telegram' },
-    h('p', { class: 'muted small' }, '텔레그램 알림: 창을 닫아도 바이낸스·바이비트·한투·Twelve Data 종목의 가격·선 알림이 텔레그램으로 옵니다. 동기화가 켜져 있어야 하고, Vercel에 텔레그램 봇 정보와 예약 실행(QStash)을 설정해야 합니다.'),
+    h('p', { class: 'muted small' }, '텔레그램 알림: 창을 닫아도 바이낸스·바이비트·비트스탬프·코인베이스·OKX·크라켄·한투·Twelve Data 종목의 가격·선 알림이 텔레그램으로 옵니다. 동기화가 켜져 있어야 하고, Vercel에 텔레그램 봇 정보와 예약 실행(QStash)을 설정해야 합니다. 간격을 바꾸려면 고른 뒤 [예약 만들기]를 다시 누르세요(기존 예약을 바꿉니다).'),
     h(
       'div',
       { class: 'modal-actions' },
       h('button', { class: 'btn btn-ghost', onclick: () => void test() }, '텔레그램 시험 메시지'),
-      h('button', { class: 'btn btn-ghost', title: 'Upstash QStash에 5분마다 알림을 확인하는 예약을 만듭니다', onclick: () => void makeSchedule() }, '5분 예약 만들기'),
+      every,
+      h('button', { class: 'btn btn-ghost', title: 'Upstash QStash에 고른 간격으로 알림을 확인하는 예약을 만듭니다', onclick: () => void makeSchedule() }, '예약 만들기'),
     ),
   );
 }
