@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   sync:
-    if: github.repository != 'devgyk0905-sudo/chart'
+    if: github.repository != 'sasa-sy/chart'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -24,7 +24,7 @@ jobs:
         run: |
           git config user.name "s.candle sync"
           git config user.email "actions@users.noreply.github.com"
-          git remote add upstream https://github.com/devgyk0905-sudo/chart.git
+          git remote add upstream https://github.com/sasa-sy/chart.git
           git fetch --no-tags upstream main
           # The whole tree becomes the original's (works for forks and for copies made by the
           # Deploy button, whose history is unrelated). Workflow files stay as they are, since

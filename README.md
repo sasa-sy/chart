@@ -24,7 +24,7 @@
 GitHub의 **가져오기(Import)** 기능으로, 원본과 연결되지 않은 내 저장소를 만듭니다.
 
 1. GitHub에 로그인하고 [github.com/new/import](https://github.com/new/import)를 엽니다(오른쪽 위 **+** → **Import repository**).
-2. **The URL for your source repository**에 `https://github.com/devgyk0905-sudo/chart`를 넣습니다.
+2. **The URL for your source repository**에 `https://github.com/sasa-sy/chart`를 넣습니다.
 3. **Repository name**에 원하는 이름(예: `chart`)을 넣고, 공개 범위는 **Public** 또는 **Private** 중 고릅니다(Private이면 다른 사람이 코드를 볼 수 없습니다).
 4. **Begin import**를 누르고 몇 분 기다리면 내 저장소가 생깁니다.
 5. **자동 업데이트 끄기(꼭 하기)**: 이 사본에도 원본을 받아 오는 자동 작업이 들어 있습니다. 내 저장소 → **Actions** → 왼쪽 **원본 코드 받아 오기** → 오른쪽 **⋯** → **Disable workflow**를 누릅니다.

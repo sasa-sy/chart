@@ -14,6 +14,7 @@
  * GET /api/kis?fn=symbol&code=005930
  * GET /api/kis?fn=ping
  */
+import { createHash } from 'node:crypto';
 import { inflateRawSync } from 'node:zlib';
 
 /** Vercel: calls are spaced out for KIS's per-second limit, so long histories need more than the default time. */
@@ -32,15 +33,66 @@ interface Bar {
   volume: number;
 }
 
-// ---------------------------------------------------------------- access token (cached while the instance is warm)
+// ---------------------------------------------------------------- access token
+// KIS issues at most one token a minute and warns against issuing them too often. A token lasts a
+// day, so it is kept in memory while this instance is warm and in Upstash Redis (a key of its own,
+// never synced to the app) so a cold start reuses it instead of asking KIS again.
 
 let token: { value: string; expires: number } | null = null;
 let tokenPromise: Promise<string> | null = null;
+
+function redisConfig(): { url: string; token: string } | null {
+  const url = process.env.KV_REST_API_URL ?? process.env.UPSTASH_REDIS_REST_URL;
+  const tok = process.env.KV_REST_API_TOKEN ?? process.env.UPSTASH_REDIS_REST_TOKEN;
+  return url && tok ? { url: url.replace(/\/$/, ''), token: tok } : null;
+}
+
+/** The Redis key, tied to the app key so a new app key never reuses an old app's token. */
+function tokenKey(): string {
+  return `scandle:kis:token:${createHash('sha256').update(process.env.KIS_APP_KEY ?? '').digest('hex').slice(0, 12)}`;
+}
+
+async function redisCall(command: unknown[]): Promise<unknown> {
+  const cfg = redisConfig();
+  if (!cfg) return null;
+  try {
+    const res = await fetch(cfg.url, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${cfg.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify(command),
+    });
+    const json = (await res.json().catch(() => null)) as { result?: unknown } | null;
+    return res.ok ? (json?.result ?? null) : null;
+  } catch {
+    return null; // Redis is only a cache here; without it a token is issued as before.
+  }
+}
+
+async function storedToken(): Promise<{ value: string; expires: number } | null> {
+  const raw = await redisCall(['GET', tokenKey()]);
+  try {
+    const t = typeof raw === 'string' ? (JSON.parse(raw) as { value?: unknown; expires?: unknown }) : null;
+    return t && typeof t.value === 'string' && typeof t.expires === 'number' ? { value: t.value, expires: t.expires } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Forgets the token (KIS said it expired or is invalid): the next call issues a new one. */
+function dropToken(): void {
+  token = null;
+  void redisCall(['DEL', tokenKey()]);
+}
 
 async function getToken(): Promise<string> {
   if (token && token.expires > Date.now() + 60_000) return token.value;
   if (tokenPromise) return tokenPromise;
   tokenPromise = (async () => {
+    const saved = await storedToken();
+    if (saved && saved.expires > Date.now() + 10 * 60_000) {
+      token = saved;
+      return saved.value;
+    }
     const res = await fetch(`${BASE}/oauth2/tokenP`, {
       method: 'POST',
       headers: { 'content-type': 'application/json; charset=utf-8' },
@@ -49,6 +101,8 @@ async function getToken(): Promise<string> {
     const json = (await res.json()) as { access_token?: string; expires_in?: number; error_description?: string; msg1?: string };
     if (!res.ok || !json.access_token) throw new Error(`한투 토큰 발급 실패: ${json.error_description ?? json.msg1 ?? res.status}`);
     token = { value: json.access_token, expires: Date.now() + (json.expires_in ?? 86_400) * 1000 };
+    const ttl = Math.max(60, Math.floor((token.expires - Date.now()) / 1000) - 60);
+    await redisCall(['SET', tokenKey(), JSON.stringify(token), 'EX', ttl]);
     return token.value;
   })();
   try {
@@ -90,7 +144,7 @@ async function kisOnce(path: string, trId: string, params: Record<string, string
   });
   const json = await res.json().catch(() => null);
   if (!res.ok || !json || (json.rt_cd !== undefined && json.rt_cd !== '0')) {
-    if (json?.msg_cd === 'EGW00123' || json?.msg_cd === 'EGW00121') token = null; // expired or invalid token: issue a new one next time
+    if (json?.msg_cd === 'EGW00123' || json?.msg_cd === 'EGW00121') dropToken(); // expired or invalid token: issue a new one next time
     throw new Error(`한투 응답 오류: ${json?.msg1 ?? res.status}`);
   }
   return json;
