@@ -1,5 +1,5 @@
 import { waveNotes } from './elliott';
-import { registerOverlay, type Coordinate, type OverlayFigure, type OverlayTemplate } from 'klinecharts';
+import { getOverlayClass, registerOverlay, type Coordinate, type OverlayFigure, type OverlayTemplate } from 'klinecharts';
 import { formatWaveLabel, lineStyles, resolveStyle, rgba } from './drawingStyle';
 
 export interface DrawingTool {
@@ -969,6 +969,36 @@ export function rectMoveEnd(id: string): void {
 
 /** Registers drawing overlays that the chart engine does not ship. Safe to call more than once. */
 export function registerCustomOverlays(): void {
+  // The engine's own line tools (수평선, 수평 레이, 수직선, 연장선, 반직선, 가격선) draw in the default
+  // style: wrap them so a drawing's colour, width and dash (extendData.style) apply as on the rest.
+  for (const name of ['horizontalStraightLine', 'horizontalRayLine', 'verticalStraightLine', 'straightLine', 'rayLine', 'priceLine']) {
+    const Base = getOverlayClass(name) as unknown as (new () => Record<string, unknown>) | null;
+    if (!Base) continue;
+    const base = new Base();
+    const create = base.createPointFigures as ((args: Record<string, unknown>) => OverlayFigure[] | OverlayFigure) | undefined;
+    if (!create) continue;
+    registerOverlay({
+      name,
+      totalStep: base.totalStep as number,
+      needDefaultPointFigure: true,
+      needDefaultXAxisFigure: true,
+      needDefaultYAxisFigure: true,
+      performEventPressedMove: base.performEventPressedMove as never,
+      performEventMoveForDrawing: base.performEventMoveForDrawing as never,
+      createPointFigures: (args) => {
+        const out = create(args as never);
+        const list = Array.isArray(out) ? out : out ? [out] : [];
+        const own = (args.overlay.extendData as { style?: unknown } | undefined)?.style;
+        if (!own) return list;
+        const st = resolveStyle(name, args.overlay.extendData);
+        const ls = lineStyles(st);
+        return list.map((f) =>
+          f.type === 'line' ? { ...f, styles: { ...(f.styles ?? {}), ...ls } } : f.type === 'text' ? { ...f, styles: { ...(f.styles ?? {}), color: ls.color } } : f,
+        );
+      },
+    } as OverlayTemplate);
+  }
+
   if (registered) return;
   registered = true;
 
