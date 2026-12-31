@@ -9,7 +9,7 @@ claude mcp add kandle -- npx -y --package=https://github.com/Kernel-Hunter/kandl
 cat ~/.kandle/bridge-token     # show the pairing code
 ```
 
-See the main README for config snippets for Codex, Cursor and Gemini CLI, the tool list and the security model.
+See the [Kandle v0.11.0 README](https://github.com/Kernel-Hunter/kandle/blob/v0.11.0/README.md) for config snippets for Codex, Cursor and Gemini CLI, the tool list and the security model.
 
 ## Development
 

@@ -306,7 +306,8 @@ describe('versions', () => {
     const url = mcpPackageUrl(APP.version);
     expect(url).toBe(`https://github.com/Kernel-Hunter/kandle/releases/download/v${APP.version}/kandle-mcp-${APP.version}.tgz`);
     expect(APP.mcpNpx).toContain(url);
-    for (const file of ['../README.md', '../README.zh-CN.md']) {
+    // README.md is the s.candle introduction and carries no install steps.
+    for (const file of ['../README.zh-CN.md']) {
       const text = readFileSync(new URL(file, import.meta.url), 'utf8');
       expect(text).toContain(url);
       expect(text).toContain(mcpbPackageUrl(APP.version));

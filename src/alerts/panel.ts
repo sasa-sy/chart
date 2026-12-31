@@ -50,7 +50,7 @@ function telegramNote(): HTMLElement {
   details.className = 'al-telegram muted small';
   details.open = localStorage.getItem(KEY) !== 'closed';
   details.title =
-    '텔레그램 연결 방법\n1) 텔레그램 @BotFather에서 /newbot으로 봇을 만들고 토큰을 받습니다.\n2) 봇에게 메시지를 한 번 보낸 뒤 getUpdates로 채팅 ID를 찾습니다.\n3) Vercel 환경 변수 TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID를 넣고 Redeploy합니다.\n4) Vercel Storage에서 Upstash QStash를 연결하고, ☁ 창에서 간격(2분 권장)을 고른 뒤 [예약 만들기]를 누릅니다.\n자세한 순서는 저장소 README에 있습니다.';
+    '텔레그램 연결 방법\n1) 텔레그램 @BotFather에서 /newbot으로 봇을 만들고 토큰을 받습니다.\n2) 봇에게 메시지를 한 번 보낸 뒤 getUpdates로 채팅 ID를 찾습니다.\n3) Vercel 환경 변수 TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID를 넣고 Redeploy합니다.\n4) Vercel Storage에서 Upstash QStash를 연결하고, ☁ 창에서 간격(2분 권장)을 고른 뒤 [예약 만들기]를 누릅니다.';
   details.append(
     h('summary', {}, '📨 텔레그램으로 받기'),
     h('p', {}, '클라우드 동기화가 켜져 있으면 바이낸스·바이비트·비트스탬프·코인베이스·OKX·크라켄·한투(국장 장중)·Twelve Data(미장 장중, 금·은·외환은 항상, 5분마다)의 가격·선 알림이 창을 닫아도 텔레그램으로 옵니다(☁ 창에서 고른 간격으로 확인). 지표 알림과 지표 조건이 붙은 알림은 창이 열려 있을 때만 울립니다. 연결 방법은 이 상자에 마우스를 올려 보세요.'),
