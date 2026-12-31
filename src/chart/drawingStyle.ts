@@ -169,6 +169,16 @@ export function rgba(hex: string, opacityPct: number): string {
   return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${Math.max(0, Math.min(100, opacityPct)) / 100})`;
 }
 
+const channel = (v: number) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+
+/** Text colour for a label filled with `bg`: white, or near-black where white would fall under 3:1 contrast. */
+export function badgeTextColor(bg: string): string {
+  const n = parseInt(bg.slice(1), 16);
+  const [r, g, b] = [16, 8, 0].map((shift) => channel(((n >> shift) & 255) / 255));
+  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return 1.05 / (luminance + 0.05) < 3 ? '#131722' : '#ffffff';
+}
+
 /** Line styles in the chart engine's shape. */
 export function lineStyles(s: DrawingStyle, fallback = '#2962ff') {
   const dash = s.dash ?? 'solid';

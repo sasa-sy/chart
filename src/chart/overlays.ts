@@ -1,6 +1,6 @@
 import { waveNotes } from './elliott';
 import { getOverlayClass, registerOverlay, type Coordinate, type OverlayFigure, type OverlayTemplate } from 'klinecharts';
-import { formatWaveLabel, lineStyles, resolveStyle, rgba } from './drawingStyle';
+import { badgeTextColor, formatWaveLabel, lineStyles, resolveStyle, rgba } from './drawingStyle';
 
 export interface DrawingTool {
   /** Chart engine overlay name. */
@@ -692,6 +692,7 @@ function elliottWave(name: string, labels: readonly string[]) {
             styles: { color: x.color, size: 11, backgroundColor: x.bg, borderRadius: 3, paddingLeft: 4, paddingRight: 4, paddingTop: 1, paddingBottom: 1 },
           });
         });
+        const badge = broken ? '#f23645' : color;
         // Labels take clicks too: clicking one selects the wave, as clicking a line does.
         figures.push({
           type: 'text',
@@ -703,10 +704,10 @@ function elliottWave(name: string, labels: readonly string[]) {
             baseline: above ? 'bottom' : 'top',
           },
           styles: {
-            color: '#ffffff',
+            color: badgeTextColor(badge),
             size: 12,
             weight: 'bold',
-            backgroundColor: broken ? '#f23645' : color,
+            backgroundColor: badge,
             borderRadius: 9,
             paddingLeft: 5,
             paddingRight: 5,
